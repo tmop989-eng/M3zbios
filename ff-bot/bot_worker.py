@@ -21,6 +21,7 @@ from xC4 import (
     redzed, RejectMSGtaxt, cHSq, RedZed_SendInv,
     TutorialStartPk, TutorialCompletePk, GameProgressPk, DetailedStartPk,
     CreateCustomRoom, JoinCustomRoom, LeaveSquadPk, StartMatchPk,
+    JoinTeamCode, LeaveSquad,
 )
 
 from Pb2 import MajoRLoGinrEq_pb2, MajoRLoGinrEs_pb2
@@ -91,6 +92,8 @@ class BotWorker:
         self.in_match = False
         self.connected = False
         self.clan_id = None
+        self._debug_match_responses = False
+        self._debug_match_count = 0
         self._chat_code = None
         self._invite_code = None
         self.auto_accept_invites = True
@@ -553,12 +556,25 @@ class BotWorker:
 
     async def leave_squad(self):
         """Leave current squad."""
-        packet = await ExiT(None, self.key, self.iv, self.region)
+        packet = await LeaveSquad(self.key, self.iv, self.region, uid=self.account_uid)
         if await self.send_packet(packet):
             self.in_squad = False
             self.squad_code = None
             self.status = "online"
             logger.info(f"{self.name} left squad")
+            return True
+        return False
+
+    async def join_team_code(self, team_code):
+        """Join a team/squad using team code (type 4).
+        This is the method used by reference implementations to join
+        an existing custom room or squad created by another player."""
+        packet = await JoinTeamCode(team_code, self.key, self.iv, self.region)
+        if await self.send_packet(packet):
+            self.in_squad = True
+            self.squad_code = team_code
+            self.status = "in_squad"
+            logger.info(f"{self.name} joined team code: {team_code}")
             return True
         return False
 
@@ -572,6 +588,10 @@ class BotWorker:
           4. Send simple start (type 214) as fallback
         """
         import time
+
+        # Enable debug logging of server responses during match start
+        self._debug_match_responses = True
+        self._debug_match_count = 0
 
         if not self.tutorial_completed:
             logger.info(f"{self.name}: Tutorial not done yet, completing first...")
@@ -630,6 +650,8 @@ class BotWorker:
                 logger.info(f"{self.name}: Match started (0600) after type214 packets")
                 return True
         logger.info(f"{self.name}: Sent {count2} simple start(type214) packets")
+
+        self._debug_match_responses = False
 
         if not self.in_match:
             logger.warning(f"{self.name}: No 0600 received — match may not have started")
@@ -908,6 +930,10 @@ class BotWorker:
                         decoded = await DeCode_PackEt(raw_proto)
                         if decoded:
                             pj = json.loads(decoded)
+                            # Debug logging during match start
+                            if self._debug_match_responses and self._debug_match_count < 5:
+                                logger.info(f"{self.name}: [DEBUG-0500] Response: {json.dumps(pj)[:800]}")
+                                self._debug_match_count += 1
                             await self._handle_squad_data(pj)
                     except Exception as e:
                         logger.debug(f"{self.name}: 0500 parse: {e}")
@@ -934,6 +960,21 @@ class BotWorker:
                             decoded = await DeCode_PackEt(decrypted)
                             if decoded:
                                 pj = json.loads(decoded)
+                                # Log server responses during match start for debugging
+                                if self._debug_match_responses:
+                                    pkt1 = pj.get('1', {})
+                                    pkt1_val = pkt1.get('data') if isinstance(pkt1, dict) else pkt1
+                                    keys = list(pj.keys())
+                                    # Log full content for first few responses
+                                    if self._debug_match_count < 3:
+                                        logger.info(f"{self.name}: [DEBUG] Server response: {json.dumps(pj)[:500]}")
+                                        self._debug_match_count += 1
+                                    # Check for error/rejection indicators
+                                    if '3' in pj:
+                                        f3 = pj['3']
+                                        f3_val = f3.get('data') if isinstance(f3, dict) else f3
+                                        if self._debug_match_count < 10:
+                                            logger.info(f"{self.name}: [DEBUG] Field 3 value: {f3_val}")
                                 await self._handle_squad_data(pj)
                     except Exception as e:
                         logger.debug(f"{self.name}: Encrypted packet parse: {e}")

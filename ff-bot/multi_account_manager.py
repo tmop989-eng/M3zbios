@@ -361,6 +361,85 @@ class MultiAccountManager:
 
         logger.info(f"Auto-start loop ended after {cycle} cycles")
 
+    # ─── Team Code Join (Reference-style) ────────────────────────
+
+    async def join_team_code_all(self, team_code, delay=2):
+        """All bots join a team/squad using team code.
+        This is the method used by reference implementations (subhajit-maji).
+        Use this when a real player creates a custom room and shares the code."""
+        online_bots = [b for b in self.bots if b.connected]
+        results = []
+        for i, bot in enumerate(online_bots):
+            ok = await bot.join_team_code(team_code)
+            results.append({"name": bot.name, "success": ok})
+            if i < len(online_bots) - 1:
+                await asyncio.sleep(delay)
+        joined = sum(1 for r in results if r["success"])
+        logger.info(f"Team code join: {joined}/{len(results)} bots joined {team_code}")
+        return results
+
+    async def auto_join_start_loop(self, team_code, wait_after_match=20,
+                                   spam_duration=10, spam_delay=0.2, max_cycles=0):
+        """Auto start loop — join team, spam FS, wait, leave, repeat.
+        
+        This is the exact pattern from subhajit-maji's auto_start_loop:
+        1. Join team by code
+        2. Spam FS (type 9) to start match
+        3. Wait for match duration
+        4. Leave squad
+        5. Repeat
+        
+        NOTE: The bot account must have completed the tutorial for FS to work.
+        If using new guest accounts, this will NOT start matches (error 13).
+        """
+        cycle = 0
+        online_bots = [b for b in self.bots if b.connected]
+        if not online_bots:
+            logger.error("No connected bots")
+            return
+
+        leader = online_bots[0]
+
+        while max_cycles == 0 or cycle < max_cycles:
+            cycle += 1
+            logger.info(f"\n{'#'*60}")
+            logger.info(f"### AUTO JOIN+START CYCLE {cycle} ###")
+            logger.info(f"{'#'*60}")
+
+            # Step 1: All bots join team code
+            for bot in online_bots:
+                if not bot.in_squad:
+                    await bot.join_team_code(team_code)
+                    await asyncio.sleep(1)
+            await asyncio.sleep(3)
+
+            # Step 2: Leader spams FS to start match
+            match_ok = await leader.start_match(
+                spam_duration=spam_duration, spam_delay=spam_delay
+            )
+            logger.info(f"Cycle {cycle}: Match {'STARTED (0600)' if match_ok else 'FAILED (no 0600)'}")
+
+            # Step 3: Wait for match
+            waited = 0
+            while waited < wait_after_match:
+                await asyncio.sleep(1)
+                waited += 1
+                if not leader.in_match and match_ok:
+                    break
+
+            # Step 4: Leave squad
+            for bot in online_bots:
+                await bot.leave_squad()
+                await asyncio.sleep(0.3)
+            await asyncio.sleep(2)
+
+            # Reconnect if needed
+            for bot in self.bots:
+                if not bot.connected:
+                    await bot.reconnect(max_retries=2)
+
+        logger.info(f"Auto join+start loop ended after {cycle} cycles")
+
     # ─── Tutorial Completion ───────────────────────────────────────
 
     async def complete_tutorials(self, delay=2):
@@ -488,6 +567,8 @@ async def cli_main():
     print("  squad                - Form all squads (groups of 4)")
     print("  match [cycles]       - Match cycles (all squads parallel)")
     print("  autostart [cycles]   - Auto-start loop (0=infinite)")
+    print("  jointeam <code>      - All bots join team by code")
+    print("  autojoin <code> [c]  - Auto join+start loop (join team, FS, wait, leave)")
     print("  createroom [name]    - Create custom room")
     print("  joinroom <id> [pw]   - All bots join custom room")
     print("  guildjoin <id>       - All bots join guild")
@@ -570,6 +651,18 @@ async def cli_main():
                 results = await manager.join_all_custom_room(room_id, password)
                 joined = sum(1 for r in results if r["success"])
                 print(f"  {joined}/{len(results)} bots joined room {room_id}")
+
+            elif action == "jointeam" and len(cmd) > 1:
+                results = await manager.join_team_code_all(cmd[1])
+                joined = sum(1 for r in results if r["success"])
+                print(f"  {joined}/{len(results)} bots joined team {cmd[1]}")
+
+            elif action == "autojoin" and len(cmd) > 1:
+                team_code = cmd[1]
+                max_cycles = int(cmd[2]) if len(cmd) > 2 else 0
+                label = 'infinite' if max_cycles == 0 else max_cycles
+                print(f"  Starting auto join+start loop (team={team_code}, {label} cycles)...")
+                await manager.auto_join_start_loop(team_code, max_cycles=max_cycles)
 
             elif action == "guildjoin" and len(cmd) > 1:
                 results = await manager.guild_join_all(cmd[1])

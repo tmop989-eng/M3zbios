@@ -489,6 +489,49 @@ async def FS(K,V,region="ME",uid=None):
     return await GeneRaTePk((await CrEaTe_ProTo(fields)).hex() , packet , K , V)
 
 
+async def JoinTeamCode(team_code, K, V, region="ME"):
+    """Join a team/squad using team code (type 4).
+    Based on subhajit-maji reference implementation."""
+    fields = {
+        1: 4,
+        2: {
+            4: bytes.fromhex("01090a0b121920"),
+            5: str(team_code),
+            6: 6,
+            8: 1,
+            9: {
+                2: 800,
+                6: 11,
+                8: "1.111.1",
+                9: 5,
+                10: 1
+            }
+        }
+    }
+    if region.lower() == "ind":
+        packet = '0514'
+    elif region.lower() == "bd":
+        packet = "0519"
+    else:
+        packet = "0515"
+    return await GeneRaTePk((await CrEaTe_ProTo(fields)).hex(), packet, K, V)
+
+
+async def LeaveSquad(K, V, region="ME", uid=None):
+    """Leave squad (type 7)."""
+    fields = {
+        1: 7,
+        2: {
+            1: int(uid) if uid else 13256361202
+        }
+    }
+    if region.lower() == "ind":
+        packet = '0514'
+    elif region.lower() == "bd":
+        packet = "0519"
+    else:
+        packet = "0515"
+    return await GeneRaTePk((await CrEaTe_ProTo(fields)).hex(), packet, K, V)
 
 
 #EMOTES BY PARAHEX X CODEX
