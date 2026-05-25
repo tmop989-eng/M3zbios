@@ -19,7 +19,8 @@ from xC4 import (
     SEnd_InV, EnC_AEs, DEc_AEs, EnC_Uid, Ua, DeCode_PackEt,
     AutH_Chat, GeTSQDaTa, DecodE_HeX,
     redzed, RejectMSGtaxt, cHSq, RedZed_SendInv,
-    TutorialStartPk, TutorialCompletePk, GameProgressPk, DetailedStartPk
+    TutorialStartPk, TutorialCompletePk, GameProgressPk, DetailedStartPk,
+    CreateCustomRoom, JoinCustomRoom, LeaveSquadPk, StartMatchPk,
 )
 
 from Pb2 import MajoRLoGinrEq_pb2, MajoRLoGinrEs_pb2
@@ -561,22 +562,22 @@ class BotWorker:
             return True
         return False
 
-    async def start_match(self):
-        """Start a match using multiple methods like main.py.
+    async def start_match(self, spam_duration=18, spam_delay=0.2):
+        """Start a match by spamming FS packets like auto_start_loop.
 
-        Ensures tutorial is completed first, then sends:
-          1. Detailed start packet (type 269) — device handshake
-          2. FS packet (type 9) — match start spam
-          3. Simple start packet (type 214) — the START button packet
+        Based on reference implementations (subhajit-maji, showtime24bd):
+          1. Ensure tutorial is done
+          2. Send detailed start (type 269) for device handshake
+          3. Spam FS (type 9) for spam_duration seconds
+          4. Send simple start (type 214) as fallback
         """
         import time
 
-        # Ensure tutorial is done before attempting to start a match
         if not self.tutorial_completed:
             logger.info(f"{self.name}: Tutorial not done yet, completing first...")
             await self.complete_tutorial()
 
-        # Method 0: Detailed start packet with device info (type 269)
+        # Step 1: Detailed start packet (type 269) — device info handshake
         if self.account_uid:
             detail_pkt = await DetailedStartPk(
                 self.account_uid, self.key, self.iv, self.region
@@ -584,21 +585,27 @@ class BotWorker:
             if detail_pkt:
                 await self.send_packet(detail_pkt)
                 logger.info(f"{self.name}: Sent detailed start (type 269)")
-            await asyncio.sleep(1)
+            await asyncio.sleep(0.5)
 
-        # Method 1: FS packet (type 9) with bot's UID - spam for 5s
+        # Step 2: Spam FS (type 9) for spam_duration seconds
         fs_packet = await FS(self.key, self.iv, self.region, uid=self.account_uid)
         start_time = time.time()
         count = 0
-        while time.time() - start_time < 5:
+        while time.time() - start_time < spam_duration:
+            if not self.connected:
+                break
             if await self.send_packet(fs_packet):
                 count += 1
             else:
                 break
-            await asyncio.sleep(0.2)
-        logger.info(f"{self.name}: Sent {count} FS(type9) packets")
+            await asyncio.sleep(spam_delay)
+            # Check if match already started via 0600 response
+            if self.in_match:
+                logger.info(f"{self.name}: Match started (0600 received) after {count} FS packets")
+                return True
+        logger.info(f"{self.name}: Sent {count} FS(type9) packets in {spam_duration}s")
 
-        # Method 2: Simple start packet (type 214) - the "START button" packet
+        # Step 3: Simple start (type 214) fallback — spam for 5s
         region_header = '0515'
         if self.region.lower() == 'ind':
             region_header = '0514'
@@ -612,17 +619,24 @@ class BotWorker:
         start_time = time.time()
         count2 = 0
         while time.time() - start_time < 5:
+            if not self.connected:
+                break
             if await self.send_packet(simple_packet):
                 count2 += 1
             else:
                 break
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(spam_delay)
+            if self.in_match:
+                logger.info(f"{self.name}: Match started (0600) after type214 packets")
+                return True
         logger.info(f"{self.name}: Sent {count2} simple start(type214) packets")
 
-        self.in_match = True
-        self.status = "in_match"
-        logger.info(f"{self.name} match start complete (FS={count}, start214={count2})")
-        return count > 0 or count2 > 0
+        if not self.in_match:
+            logger.warning(f"{self.name}: No 0600 received — match may not have started")
+        else:
+            self.status = "in_match"
+
+        return self.in_match
 
     async def send_emote(self, target_uid, emote_id):
         """Send emote to a player."""
@@ -668,6 +682,24 @@ class BotWorker:
         except Exception as e:
             logger.error(f"{self.name} failed to accept invite: {e}")
             return False
+
+    # ─── Custom Room Operations ──────────────────────────────────────
+
+    async def create_custom_room(self, room_name="BOT-ROOM", room_password="1234", max_players=50):
+        """Create a custom room (requires CR card)."""
+        packet = await CreateCustomRoom(room_name, room_password, max_players, self.key, self.iv, self.region)
+        ok = await self.send_packet(packet)
+        if ok:
+            logger.info(f"{self.name}: Created custom room '{room_name}' (pass={room_password}, max={max_players})")
+        return ok
+
+    async def join_custom_room(self, room_id, room_password="1234"):
+        """Join an existing custom room."""
+        packet = await JoinCustomRoom(room_id, room_password, self.key, self.iv, self.region)
+        ok = await self.send_packet(packet)
+        if ok:
+            logger.info(f"{self.name}: Joined custom room {room_id}")
+        return ok
 
     # ─── Guild Operations (API-based, no TCP needed) ────────────────
 
@@ -735,13 +767,12 @@ class BotWorker:
 
     # ─── Keep-Alive Loop ────────────────────────────────────────────
 
-    async def keep_alive_loop(self):
+    async def keep_alive_loop(self, interval=25):
         """Send periodic keep-alive packets to maintain connection."""
         while self.connected:
             try:
-                await asyncio.sleep(30)
+                await asyncio.sleep(interval)
                 if self.online_writer and not self.online_writer.is_closing():
-                    # Simple ping packet
                     fields = {1: 99, 2: {1: int(time.time())}}
                     if self.region.upper() == 'IND':
                         pkt_header = '0514'
@@ -755,9 +786,28 @@ class BotWorker:
                         self.key, self.iv
                     )
                     await self.send_packet(packet)
+                else:
+                    logger.warning(f"{self.name}: Online writer closed, reconnecting...")
+                    self.connected = False
+                    break
             except Exception as e:
                 logger.warning(f"Keep-alive error: {e}")
+                self.connected = False
                 break
+
+    async def reconnect(self, max_retries=3):
+        """Attempt to reconnect after a disconnection."""
+        for attempt in range(max_retries):
+            logger.info(f"{self.name}: Reconnect attempt {attempt+1}/{max_retries}...")
+            await asyncio.sleep(random.uniform(2, 5))
+            try:
+                if await self.login():
+                    logger.info(f"{self.name}: Reconnected successfully!")
+                    return True
+            except Exception as e:
+                logger.error(f"{self.name}: Reconnect error: {e}")
+        logger.error(f"{self.name}: Reconnect failed after {max_retries} attempts")
+        return False
 
     # ─── Online Listener ────────────────────────────────────────────
 
@@ -862,11 +912,18 @@ class BotWorker:
                     except Exception as e:
                         logger.debug(f"{self.name}: 0500 parse: {e}")
 
-                # 0600 = match room data
+                # 0600 = match room data — MATCH STARTED SUCCESSFULLY
                 elif data_hex.startswith("0600"):
                     self.in_match = True
                     self.status = "in_match"
-                    logger.info(f"{self.name}: Match room received (0600, len={len(data_hex)}), in match!")
+                    logger.info(f"{self.name}: *** MATCH ROOM RECEIVED (0600) *** len={len(data_hex)}")
+
+                # 0700 = match ended / lobby return
+                elif data_hex.startswith("0700"):
+                    if self.in_match:
+                        self.in_match = False
+                        self.status = "online"
+                        logger.info(f"{self.name}: Match ended (0700), back to lobby")
 
                 # 0514/0515/0519 packets may be encrypted
                 elif data_hex.startswith(("0514", "0515", "0519")):

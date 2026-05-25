@@ -742,3 +742,75 @@ async def DetailedStartPk(uid, K, V, region="ME"):
     else:
         pkt = "0515"
     return await GeneRaTePk((await CrEaTe_ProTo(fields)).hex(), pkt, K, V)
+
+
+# ─── Custom Room Packets ────────────────────────────────────────────
+
+async def CreateCustomRoom(room_name, room_password, max_players, K, V, region="ME"):
+    """Create a custom room (type 3). Requires CR card."""
+    fields = {
+        1: 3,
+        2: {
+            1: room_name,
+            2: room_password,
+            3: max_players,
+            4: 1,
+            5: 1,
+            6: "en",
+            7: {
+                1: "BotHost",
+                2: 330,
+                3: 330,
+                4: 1048576,
+                5: "BOT"
+            }
+        }
+    }
+    if region.lower() == "ind":
+        pkt = '0514'
+    elif region.lower() == "bd":
+        pkt = "0519"
+    else:
+        pkt = "0515"
+    return await GeneRaTePk((await CrEaTe_ProTo(fields)).hex(), pkt, K, V)
+
+
+async def JoinCustomRoom(room_id, room_password, K, V, region="ME"):
+    """Join a custom room by room ID and password (type 61)."""
+    fields = {
+        1: 61,
+        2: {
+            1: int(room_id),
+            2: {
+                1: int(room_id),
+                2: int(time.time()),
+                3: "BOT",
+                5: 12,
+                6: 9999999,
+                7: 1,
+                8: {
+                    2: 1,
+                    3: 1,
+                },
+                9: 3,
+            },
+            3: str(room_password),
+        }
+    }
+    if region.lower() == "ind":
+        pkt = '0514'
+    elif region.lower() == "bd":
+        pkt = "0519"
+    else:
+        pkt = "0515"
+    return await GeneRaTePk((await CrEaTe_ProTo(fields)).hex(), pkt, K, V)
+
+
+async def LeaveSquadPk(uid, K, V, region="ME"):
+    """Leave squad (type 7) — same as ExiT but with region support."""
+    return await ExiT(uid, K, V, region)
+
+
+async def StartMatchPk(uid, K, V, region="ME"):
+    """Start match (type 9) — alias for FS with explicit UID."""
+    return await FS(K, V, region, uid=uid)

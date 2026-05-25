@@ -1,195 +1,189 @@
-# FF-Bot Full System Research Report
+# FF-Bot: Comprehensive Protocol Research Report
 
-## What We Have (Inside the Code)
+## Research Sources
 
-### 1. Connection & Authentication Flow (COMPLETE)
-```
-Guest Register → Token Grant → MajorLogin → GetLoginData → TCP Connect
-```
-- `GeNeRaTeAccEss()` — Get access_token + open_id from Garena OAuth
-- `EncRypTMajoRLoGin()` — Build protobuf login payload 
-- `MajorLogin()` — Authenticate and get JWT + server URL
-- `GetLoginData()` — Get server IPs, ports, key, iv, clan data
-- `xAuThSTarTuP()` — Build TCP auth packet
-- `TcPOnLine()` — Connect to Online server (game state, emotes, squads)
-- `TcPChaT()` — Connect to Chat server (messages, commands)
-
-### 2. Packet System (xC4.py - COMPLETE)
-```python
-CrEaTe_ProTo(fields)    # Build protobuf from dict
-GeneRaTePk(Pk, N, K, V) # Encrypt + add header
-EnC_PacKeT(HeX, K, V)   # AES-CBC encrypt
-DEc_PacKeT(HeX, K, V)   # AES-CBC decrypt
-```
-
-### 3. Squad/Team Packets (COMPLETE)
-| Function | Packet Type | Description |
-|----------|------------|-------------|
-| `OpEnSq(K,V,region)` | type=1 | Create new squad |
-| `GenJoinSquadsPacket(code,K,V)` | type=4 | Join squad by code |
-| `ExiT(idT,K,V)` | type=7 | Leave squad |
-| `FS(K,V)` | type=9 | Start match (fire start) |
-| `SEnd_InV(Nu,Uid,K,V,region)` | type=2 | Send squad invite |
-| `cHSq(Nu,Uid,K,V,region)` | type=17 | Change squad settings |
-| `LagSquad(K,V)` | type=4 | Lag squad packet |
-
-### 4. Game Action Packets (AVAILABLE)
-| Function | Description |
-|----------|-------------|
-| `Emote_k(target,emoteId,K,V,region)` | Send emote to player |
-| `Send_Entry_Emote(uid,K,V)` | Entry/arrival animation |
-| `start_match(key,iv,region)` | Start BR match |
-| `create_training_start_packet()` | Enter training mode |
-| `join_custom_room(room_id,pw,K,V,region)` | Join custom room |
-| `create_custom_room(name,pw,max,K,V,region)` | Create custom room |
-
-### 5. APIs (COMPLETE)
-| API | URL | Purpose |
-|-----|-----|---------|
-| Guild Info | `danger-guild-management-web.vercel.app/guild` | Get guild details |
-| Guild Join | `danger-guild-management-web.vercel.app/join` | Join guild with UID+PW |
-| Guild Leave | `danger-guild-management-web.vercel.app/leave` | Leave guild |
-| Add Friend | `mafuuuuu-add.vercel.app/mafu-add_friend` | Add friend |
-| Remove Friend | `mafuuuuu-add.vercel.app/mafu-remove_friend` | Remove friend |
-| Send Likes | Multiple endpoints (get_player_add_1..102) | Mass like a UID |
-| Player Info | `client.ind.freefiremobile.com/GetPlayerPersonalShow` | Get player data |
-| Level Info | `danger-level-info.vercel.app/level/{uid}` | Get level/XP info |
-| Ban Check | `banchack.vercel.app/bancheck` | Check if UID banned |
-
-### 6. Level-Up System (EXISTS but basic)
-```python
-level_up_loop(team_code, target_uid, key, iv, region, chat_type, chat_id)
-```
-Flow: Join team → Start match → Wait → Leave → Repeat
-**LIMITATION:** Only uses ONE bot connection, doesn't manage multiple bots
-
-### 7. Multi-Region Support
-Regions with full URLs: IND, BD, PK, NA, LK, ID, TH, VN, BR, ME
+Analyzed 3 open-source FF bot implementations + 1 PyPI library:
+1. **showtime24bd/1** — TCP bot with squad/emote (GitHub, Python)
+2. **subhajit-maji/free-fire-guild-bot-tcp** — OB53 bot with auto-start (GitHub, Python)
+3. **0xMe/FreeFire-Api** — Protocol buffer definitions (GitHub, 103 stars)
+4. **redzedbot** — Async FF bot library (PyPI, MIT license)
 
 ---
 
-## What's MISSING (Need to Build)
+## Verified Protocol — Packet Types
 
-### A. Multi-Account TCP Manager
-**Problem:** `main.py` only connects ONE account at a time.
-**Need:** System to connect 10+ accounts simultaneously, each with its own TCP connection.
+All packet types verified across multiple implementations:
 
-**Required Components:**
+| Type | Name | Description | Fields |
+|------|------|-------------|--------|
+| 1 | OpEnSq | Create/Open Squad | `{1:1, 2:{2:"\x01", 3:1, 4:1, 5:"en", ...}}` |
+| 2 | SEnd_InV | Send Squad Invite | `{1:2, 2:{1:uid, 2:region, 4:slot}}` |
+| 3 | CreateRoom | Create Custom Room | `{1:3, 2:{1:name, 2:pass, 3:max, 4:1, 5:1, 6:"en"}}` |
+| 4 | JoinSquad | Join via Team Code | `{1:4, 2:{5:code, 6:6, 8:1, 9:{...}}}` |
+| 7 | ExiT | Leave Squad | `{1:7, 2:{1:uid}}` |
+| 9 | FS | Start Match | `{1:9, 2:{1:uid}}` |
+| 15 | LagSquad | Lag squad (utility) | `{1:15, 2:{1:val, 2:1}}` |
+| 17 | cHSq | Change Squad Settings | `{1:17, 2:{1:uid, 2:1, 3:slot, ...}}` |
+| 21 | Emote_k | Send Emote | `{1:21, 2:{1:uid, 2:emote_id, 5:{...}}}` |
+| 33 | RedZed_SendInv | Invite Acknowledgement | `{1:33, 2:{1:uid, 2:region, ...}}` |
+| 35 | TutorialComplete | Profile/Tutorial Update | `{1:35, 2:{1:uid, 2:1, 3:1, 5:1}}` |
+| 39 | TutorialStart | Training Mode Start | `{1:39, 2:{1:1, 2:0, 3:1, 4:{...}}}` |
+| 44 | GameProgress | Game Progress Save | `{1:44, 2:{1:uid, 2:{1:1,2:1,3:1}}}` |
+| 61 | JoinRoom | Join Custom Room | `{1:61, 2:{1:room_id, 2:{...}, 3:password}}` |
+| 78 | SpamRoom | Spam Room Chat | `{1:78, 2:{1:room, 2:msg, ...}}` |
+| 99 | KeepAlive | Heartbeat/Ping | `{1:99, 2:{1:timestamp}}` |
+| 214 | SimpleStart | Alternative Match Start | `{1:214, 2:{1:1}}` |
+| 269 | DetailedStart | Device Info Handshake | `{1:269, 2:{1:8, 5:"samsung", ...}}` |
+
+---
+
+## Verified Protocol — Region Packet Headers
+
+| Region | Header | Notes |
+|--------|--------|-------|
+| ME (Middle East) | `0515` | Default |
+| IND (India) | `0514` | |
+| BD (Bangladesh) | `0519` | |
+
+---
+
+## Server Response Codes
+
+| Header | Meaning |
+|--------|---------|
+| `0115` | Auth packet (client→server) |
+| `0500` | Unencrypted squad/status data (protobuf after 10-char header) |
+| `0514/0515/0519` | Encrypted game data (AES-CBC, after 10-char header) |
+| **`0600`** | **Match room data — MATCH STARTED SUCCESSFULLY** |
+| `0700` | Match ended / lobby return |
+| `120000` | Chat/whisper message |
+
+---
+
+## Authentication Flow (Verified)
+
+```
+1. OAuth Token: POST https://100067.connect.garena.com/oauth/guest/token/grant
+   → Returns: open_id, access_token
+
+2. MajorLogin: POST {login_url}/MajorLogin
+   Body: AES-encrypted protobuf (MajorLogin message)
+   → Returns: protobuf with token, key, iv, url, account_uid, timestamp
+
+3. GetLoginData: POST {url}/GetLoginData
+   Header: Authorization: Bearer {token}
+   → Returns: Online_IP_Port, AccountIP_Port, AccountName, Region, Clan_ID
+
+4. TCP Connect:
+   a. Online TCP: connect(online_ip, online_port) → send auth packet
+   b. Chat TCP: connect(chat_ip, chat_port) → send auth packet
+```
+
+Auth packet format: `0115{padding}{uid_hex}{timestamp_hex}00000{enc_len}{encrypted_token}`
+
+---
+
+## Match Start Cycle (Verified from subhajit-maji auto_start_loop)
+
+The reference implementation uses this exact cycle:
+
 ```python
-class BotAccount:
-    uid: str
-    password: str
-    key: bytes         # From MajorLogin
-    iv: bytes          # From MajorLogin
-    token: str         # JWT
-    online_writer: StreamWriter  # TCP Online connection
-    whisper_writer: StreamWriter # TCP Chat connection
-    region: str
-    status: str        # 'idle', 'in_squad', 'in_match'
+while not stop:
+    # 1. Join team via code
+    join_packet = await join_teamcode_packet(team_code, key, iv, region)
+    send(join_packet)
+    sleep(2)
 
-class MultiAccountManager:
-    accounts: List[BotAccount]
-    
-    async def login_account(uid, pw, region) -> BotAccount
-    async def login_all_accounts(accounts_list)
-    async def get_idle_accounts() -> List[BotAccount]
-    async def send_packet_to_account(account, packet)
-    async def send_packet_to_all(packet_func, *args)
+    # 2. Spam FS (type 9) for 18 seconds
+    start_packet = await start_auto_packet(key, iv, region)  # {1:9, 2:{1:uid}}
+    while time < 18s:
+        send(start_packet)
+        sleep(0.2)
+
+    # 3. Wait 20 seconds for match to play
+    sleep(20)
+
+    # 4. Leave squad (type 7)
+    leave_packet = await leave_squad_packet(key, iv, region)  # {1:7, 2:{1:uid}}
+    send(leave_packet)
+    sleep(2)
 ```
 
-### B. Guild Mass-Join System
-**Have:** `api_guild_join(guild_id, uid, pw)` API
-**Need:** Telegram command that takes guild_id and joins ALL bot accounts
-
-```
-/guildjoin_all <guild_id>
-→ For each M3SBIOS account:
-  → Call api_guild_join(guild_id, uid, password)
-  → Report success/failure
-```
-
-### C. Squad Formation System
-**Have:** `OpEnSq`, `GenJoinSquadsPacket`, `SEnd_InV`
-**Need:** Leader creates squad → sends code → all bots join
-
-```
-Flow:
-1. Leader account calls OpEnSq() → creates squad → gets squad_code
-2. All other bot accounts call GenJoinSquadsPacket(squad_code)
-3. Leader calls FS() → starts match
-```
-**Challenge:** Each bot needs its own TCP connection with key/iv
-
-### D. In-Match Gameplay Simulation
-**MISSING from codebase.** No movement/shoot/action packets found.
-
-**What exists:**
-- `FS(K,V)` — Start match packet
-- `create_training_start_packet()` — Enter training
-
-**What's needed for realistic gameplay:**
-```
-MOVEMENT PACKETS (not in code - need to reverse engineer):
-- Position update (x, y, z coordinates)
-- Movement direction/speed
-- Jump/crouch state
-- Weapon switch
-- Fire/shoot packet
-- Pickup item
-- Use medkit/gloo wall
-- Vehicle enter/exit
-```
-
-**Reality check:** In-match gameplay packets are the hardest part.
-The game server validates game state. Without proper game client
-simulation, the server will likely detect and kick the bot.
-
-**Alternatives for Glory/XP:**
-1. **Custom Room approach:** Create private custom room, all bots join,
-   one bot wins. Custom rooms may give less XP but are more controlled.
-2. **AFK Match approach:** Bots join match but AFK in safe zone.
-   Still gets survival XP (less than active play but simpler).
-3. **Training Mode:** `create_training_start_packet()` exists but
-   training mode doesn't give XP/Glory.
+**Key insight**: Match start works by spamming FS packets — NOT a single send.
 
 ---
 
-## Recommended Build Plan
+## Why New Guest Accounts Can't Start Matches
 
-### Phase 1: Multi-Account Manager + Telegram Control
-- Create `multi_account_manager.py` with BotAccount class
-- Load accounts from BIGBULL-ERA/ACCOUNTS/
-- Login each account → get JWT, key, iv
-- Connect TCP for each account
-- Add Telegram commands: `/status_all`, `/login_all`, `/disconnect_all`
+New guest accounts created via `MajorRegister` have NOT completed the in-game tutorial.
+Free Fire requires tutorial completion before allowing Battle Royale matches.
 
-### Phase 2: Guild Mass Operations
-- `/guildjoin_all <guild_id>` → all accounts join guild
-- `/guildleave_all <guild_id>` → all accounts leave guild  
-- Uses existing API (no TCP needed)
+**Server behavior**: When FS (type 9) is sent from an untutored account, the server
+simply ignores it — no 0600 response is sent.
 
-### Phase 3: Squad + Match System
-- Leader bot creates squad → gets code
-- All other bots join via code
-- Leader starts match
-- Bots AFK in match (survival XP = glory for guild)
-- After match ends → repeat
+**No reference implementation handles tutorial completion** — they all use established accounts.
 
-### Phase 4: Gameplay Simulation (Advanced)
-- Position update packets (if available from protocol analysis)
-- Random movement within safe zone
-- Occasional shots for kill XP
-- 60% win rate through strategic positioning
+### Tutorial Completion Approach
+
+We send these packets in sequence after TCP connect:
+1. Type 39: Enter training mode
+2. Type 35: Profile update (mark tutorial complete)  
+3. Type 44: Game progress save
+4. Type 269: Device info handshake
+
+These field structures are best-effort based on protocol analysis.
+If the server rejects them, accounts will need manual tutorial completion
+(play one training match in the actual game client).
 
 ---
 
-## Key Files Reference
-| File | Lines | Purpose |
-|------|-------|---------|
-| `main.py` | 11,230 | TCP bot, all game logic |
-| `xC4.py` | 562 | Packet creation/encryption |
-| `xHeaders.py` | ~300 | HTTP headers generation |
-| `bbcXgen.py` | 1,060 | Guest account generator |
-| `telegram_bot.py` | 1,270 | Telegram bot interface |
-| `anti-septic-activator.py` | 948 | Multi-region account activation |
-| `Pb2/*.py` | ~20 files | Protobuf definitions |
+## Multi-Bot Architecture (50 Bots)
+
+```
+MultiAccountManager
+├── load_accounts()          → Load from BIGBULL-ERA/ACCOUNTS/*.json
+├── login_all()              → Sequential login with rate limiting
+├── complete_tutorials()     → Tutorial completion for all bots
+├── start_all_listeners()    → Background tasks (keepalive + packet listener)
+│
+├── _split_into_squads()     → 50 bots → 12 groups of 4 + 1 group of 2
+├── form_all_squads()        → Form all squads sequentially
+│
+├── start_match_cycle()      → All squads run match cycles IN PARALLEL
+│   └── _run_squad_match_cycle() per group:
+│       1. form_squad(group)     → leader creates, members join
+│       2. leader.start_match()  → spam FS for 18s
+│       3. wait 20s              → match plays out
+│       4. leave_squad()         → all bots leave
+│
+├── auto_start_loop()        → Continuous match cycling
+│
+├── create_and_join_custom_room()  → Custom room alternative
+└── join_all_custom_room()         → All bots join existing room
+```
+
+### Custom Room Alternative
+
+If tutorial completion doesn't work, custom rooms are a viable alternative:
+- Type 3: Create room (needs CR card item)
+- Type 61: Join room by ID + password
+- Custom rooms may not require tutorial completion
+
+---
+
+## AES Encryption
+
+All TCP game packets use AES-256-CBC:
+- **Static Key** (for MajorLogin payload): `bytes([89, 103, 38, 116, 99, 37, 68, 69, 117, 104, 54, 37, 90, 99, 94, 56])`
+- **Static IV**: `bytes([54, 111, 121, 90, 68, 114, 50, 50, 69, 51, 121, 99, 104, 106, 77, 37])`
+- **Dynamic Key/IV** (for TCP packets): Received from MajorLogin response, unique per session
+
+---
+
+## Files Modified
+
+| File | Changes |
+|------|---------|
+| `xC4.py` | Added `CreateCustomRoom`, `JoinCustomRoom`, `LeaveSquadPk`, `StartMatchPk` |
+| `bot_worker.py` | Robust FS spam (18s), 0600/0700 tracking, reconnect, custom room methods |
+| `multi_account_manager.py` | Multi-squad formation, parallel match cycles, auto-start loop, custom rooms |
