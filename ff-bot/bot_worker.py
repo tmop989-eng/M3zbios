@@ -534,12 +534,20 @@ class BotWorker:
         return False
 
     async def create_squad(self):
-        """Create a new squad (become leader)."""
+        """Create a new squad (become leader).
+        Uses the correct flow: OpEnSq (type 1) → cHSq (type 17).
+        cHSq configures the squad state which is required before FS."""
         packet = await OpEnSq(self.key, self.iv, self.region)
         if await self.send_packet(packet):
             self.in_squad = True
             self.status = "squad_leader"
             logger.info(f"{self.name} created squad")
+            # Configure squad state with cHSq (type 17)
+            await asyncio.sleep(0.5)
+            if self.account_uid:
+                ch_packet = await cHSq(5, int(self.account_uid), self.key, self.iv, self.region)
+                await self.send_packet(ch_packet)
+                logger.info(f"{self.name} configured squad (cHSq)")
             return True
         return False
 
@@ -578,18 +586,22 @@ class BotWorker:
             return True
         return False
 
-    async def start_match(self, spam_duration=18, spam_delay=0.2):
-        """Start a match by spamming FS packets like auto_start_loop.
+    async def start_match(self, spam_duration=18, spam_delay=0.5):
+        """Start a match by sending the correct packet sequence.
 
-        Based on reference implementations (subhajit-maji, showtime24bd):
+        Correct flow (discovered via protocol analysis):
           1. Ensure tutorial is done
-          2. Send detailed start (type 269) for device handshake
-          3. Spam FS (type 9) for spam_duration seconds
-          4. Send simple start (type 214) as fallback
+          2. Create squad (OpEnSq type 1) if not in one
+          3. Configure squad (cHSq type 17) — REQUIRED before FS
+          4. Spam FS (type 9) for spam_duration seconds
+
+        NOTE: New guest accounts that haven't completed the in-game
+        tutorial will get error 32 from the server. This is a server-side
+        check that cannot be bypassed via protocol alone. Accounts must
+        complete one training match in the game client first.
         """
         import time
 
-        # Enable debug logging of server responses during match start
         self._debug_match_responses = True
         self._debug_match_count = 0
 
@@ -597,17 +609,12 @@ class BotWorker:
             logger.info(f"{self.name}: Tutorial not done yet, completing first...")
             await self.complete_tutorial()
 
-        # Step 1: Detailed start packet (type 269) — device info handshake
-        if self.account_uid:
-            detail_pkt = await DetailedStartPk(
-                self.account_uid, self.key, self.iv, self.region
-            )
-            if detail_pkt:
-                await self.send_packet(detail_pkt)
-                logger.info(f"{self.name}: Sent detailed start (type 269)")
-            await asyncio.sleep(0.5)
+        # Step 1: Create squad if not already in one
+        if not self.in_squad:
+            await self.create_squad()
+            await asyncio.sleep(1)
 
-        # Step 2: Spam FS (type 9) for spam_duration seconds
+        # Step 2: Spam FS (type 9)
         fs_packet = await FS(self.key, self.iv, self.region, uid=self.account_uid)
         start_time = time.time()
         count = 0
@@ -619,42 +626,15 @@ class BotWorker:
             else:
                 break
             await asyncio.sleep(spam_delay)
-            # Check if match already started via 0600 response
             if self.in_match:
                 logger.info(f"{self.name}: Match started (0600 received) after {count} FS packets")
                 return True
         logger.info(f"{self.name}: Sent {count} FS(type9) packets in {spam_duration}s")
 
-        # Step 3: Simple start (type 214) fallback — spam for 5s
-        region_header = '0515'
-        if self.region.lower() == 'ind':
-            region_header = '0514'
-        elif self.region.lower() == 'bd':
-            region_header = '0519'
-
-        simple_fields = {1: 214, 2: {1: 1}}
-        simple_proto = await CrEaTe_ProTo(simple_fields)
-        simple_packet = await GeneRaTePk(simple_proto.hex(), region_header, self.key, self.iv)
-
-        start_time = time.time()
-        count2 = 0
-        while time.time() - start_time < 5:
-            if not self.connected:
-                break
-            if await self.send_packet(simple_packet):
-                count2 += 1
-            else:
-                break
-            await asyncio.sleep(spam_delay)
-            if self.in_match:
-                logger.info(f"{self.name}: Match started (0600) after type214 packets")
-                return True
-        logger.info(f"{self.name}: Sent {count2} simple start(type214) packets")
-
         self._debug_match_responses = False
 
         if not self.in_match:
-            logger.warning(f"{self.name}: No 0600 received — match may not have started")
+            logger.warning(f"{self.name}: No 0600 received — match did not start (likely error 32: tutorial not completed in-game)")
         else:
             self.status = "in_match"
 
